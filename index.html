@@ -1,0 +1,1092 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <title>🥷 忍者極速跑酷 Ninja Run Deluxe</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            background: #0f0c29;
+            background: linear-gradient(135deg, #0f0c29 0%, #302b63 50%, #24243e 100%);
+            font-family: 'Courier New', monospace;
+            color: white;
+            overflow: hidden;
+            image-rendering: pixelated;
+        }
+
+        h1 {
+            font-size: 28px;
+            margin-bottom: 8px;
+            text-shadow: 0 0 20px rgba(255, 100, 100, 0.5);
+            letter-spacing: 4px;
+        }
+
+        .hud {
+            display: flex;
+            gap: 30px;
+            font-size: 16px;
+            margin-bottom: 10px;
+            background: rgba(255, 255, 255, 0.08);
+            padding: 8px 25px;
+            border-radius: 4px;
+        }
+
+        .hud span {
+            font-weight: bold;
+        }
+
+        .hud .score-val {
+            color: #f1c40f;
+        }
+
+        .hud .combo-val {
+            color: #e74c3c;
+        }
+
+        .hud .lives-val {
+            color: #e74c3c;
+        }
+
+        canvas {
+            border: 4px solid rgba(108, 92, 231, 0.5);
+            border-radius: 0px;
+            box-shadow: 0 0 30px rgba(108, 92, 231, 0.3);
+            image-rendering: pixelated;
+        }
+
+        .controls {
+            margin-top: 10px;
+            font-size: 14px;
+            color: rgba(255, 255, 255, 0.5);
+        }
+
+        .controls b {
+            color: rgba(255, 255, 255, 0.8);
+        }
+    </style>
+</head>
+
+<body>
+    <h1>🥷 忍者極速跑酷</h1>
+    <div class="hud">
+        <div>分數: <span class="score-val" id="scoreVal">0</span></div>
+        <div>連擊: <span class="combo-val" id="comboVal">x0</span></div>
+        <div>生命: <span class="lives-val" id="livesVal">❤️❤️❤️</span></div>
+    </div>
+    <canvas id="game" width="700" height="280"></canvas>
+    <p class="controls">
+        <b>空白鍵/↑</b> 跳躍 ｜ <b>空中再按</b> 二段跳 ｜ <b>↓</b> 滑行 ｜ <b>點擊/觸控</b> 也能跳
+    </p>
+
+    <script>
+        const canvas = document.getElementById('game');
+        const ctx = canvas.getContext('2d');
+        const scoreEl = document.getElementById('scoreVal');
+        const comboEl = document.getElementById('comboVal');
+        const livesEl = document.getElementById('livesVal');
+
+        // ============ 遊戲常數 ============
+        const GROUND_Y = 220;
+        const GRAVITY = 0.65;
+        const JUMP_POWER = -13;
+        const W = canvas.width;
+        const H = canvas.height;
+
+        // ============ 遊戲狀態 ============
+        let score, lives, combo, maxCombo, gameSpeed, distance;
+        let isGameOver, isPaused, frameCount;
+        let player, obstacles, items, particles, floatTexts;
+        let stars = [];    // 背景星星
+        let mountains = []; // 遠景山
+        let buildings = [];  // 中景建築
+
+        // 初始化背景
+        function initBackground() {
+            stars = [];
+            for (let i = 0; i < 80; i++) {
+                stars.push({
+                    x: Math.random() * W,
+                    y: Math.random() * (GROUND_Y - 20),
+                    size: Math.random() * 2 + 0.5,
+                    speed: Math.random() * 0.3 + 0.1,
+                    brightness: Math.random()
+                });
+            }
+            mountains = [];
+            for (let i = 0; i < 6; i++) {
+                mountains.push({
+                    x: i * 160,
+                    h: 40 + Math.random() * 50,
+                    w: 120 + Math.random() * 80
+                });
+            }
+            buildings = [];
+            for (let i = 0; i < 10; i++) {
+                buildings.push({
+                    x: i * 90,
+                    h: 30 + Math.random() * 60,
+                    w: 40 + Math.random() * 30
+                });
+            }
+        }
+
+        function initGame() {
+            score = 0;
+            lives = 3;
+            combo = 0;
+            maxCombo = 0;
+            gameSpeed = 5;
+            distance = 0;
+            isGameOver = false;
+            frameCount = 0;
+
+            player = {
+                x: 80, y: GROUND_Y, w: 32, h: 40,
+                dy: 0,
+                isGrounded: true,
+                jumpCount: 0,     // 跳了幾次（最多2次=二段跳）
+                isSliding: false,
+                slideTimer: 0,
+                invincible: 0,    // 無敵時間
+                hasShield: false,
+                hasMagnet: false,
+                magnetTimer: 0,
+                runFrame: 0       // 跑步動畫幀
+            };
+
+            obstacles = [];
+            items = [];
+            particles = [];
+            floatTexts = [];
+            initBackground();
+            updateHUD();
+        }
+
+        function updateHUD() {
+            scoreEl.textContent = score;
+            comboEl.textContent = 'x' + combo;
+            livesEl.textContent = '❤️'.repeat(Math.max(0, lives)) + '🖤'.repeat(Math.max(0, 3 - lives));
+        }
+
+        // ============ 輸入控制 ============
+        let keys = {};
+        document.addEventListener('keydown', (e) => {
+            keys[e.code] = true;
+            if (e.code === 'Space' || e.code === 'ArrowUp') {
+                e.preventDefault();
+                doJump();
+            }
+            if (e.code === 'ArrowDown') {
+                e.preventDefault();
+                doSlide();
+            }
+        });
+        document.addEventListener('keyup', (e) => {
+            keys[e.code] = false;
+            if (e.code === 'ArrowDown') {
+                player.isSliding = false;
+            }
+        });
+        canvas.addEventListener('mousedown', doJump);
+        canvas.addEventListener('touchstart', (e) => { e.preventDefault(); doJump(); });
+
+        function doJump() {
+            if (isGameOver) { initGame(); gameLoop(); return; }
+            if (player.jumpCount < 2) {
+                player.dy = player.jumpCount === 0 ? JUMP_POWER : JUMP_POWER * 0.8;
+                player.isGrounded = false;
+                player.jumpCount++;
+                player.isSliding = false;
+                // 跳躍粒子
+                for (let i = 0; i < 6; i++) {
+                    particles.push({
+                        x: player.x + player.w / 2,
+                        y: player.y + player.h,
+                        vx: (Math.random() - 0.5) * 3,
+                        vy: Math.random() * -2,
+                        life: 20,
+                        color: player.jumpCount === 2 ? '#9b59b6' : '#ecf0f1',
+                        size: Math.random() * 3 + 1
+                    });
+                }
+            }
+        }
+
+        function doSlide() {
+            if (isGameOver) return;
+            if (player.isGrounded) {
+                player.isSliding = true;
+                player.slideTimer = 30;
+            }
+        }
+
+        // ============ 產生障礙物（全忍者武器！）============
+        function spawnObstacle() {
+            let r = Math.random();
+            let type;
+            if (distance < 500) {
+                // 前期：地面手裡劍和苦無
+                type = r < 0.5 ? 'groundShuriken' : 'groundKunai';
+            } else if (r < 0.25) {
+                type = 'groundShuriken';  // 地面旋轉手裡劍
+            } else if (r < 0.45) {
+                type = 'groundKunai';     // 地面插地苦無
+            } else if (r < 0.65) {
+                type = 'flyingShuriken';  // 空中飛行手裡劍
+            } else if (r < 0.8) {
+                type = 'flyingKunai';     // 空中飛射苦無
+            } else {
+                type = 'giantShuriken';   // 巨大手裡劍（要滑行閃過）
+            }
+
+            let obs = { x: W + 20, type, passed: false, angle: 0 };
+
+            switch (type) {
+                case 'groundShuriken':
+                    obs.y = GROUND_Y + 5; obs.w = 28; obs.h = 28; break;
+                case 'groundKunai':
+                    obs.y = GROUND_Y - 5; obs.w = 12; obs.h = 40; break;
+                case 'flyingShuriken':
+                    obs.y = GROUND_Y - 40 - Math.random() * 30;
+                    obs.w = 28; obs.h = 28; break;
+                case 'flyingKunai':
+                    obs.y = GROUND_Y - 30 - Math.random() * 40;
+                    obs.w = 35; obs.h = 10; break;
+                case 'giantShuriken':
+                    obs.y = GROUND_Y - 20;
+                    obs.w = 45; obs.h = 45; break;
+            }
+            obstacles.push(obs);
+        }
+
+        // ============ 產生道具 ============
+        function spawnItem() {
+            let types = ['coin', 'coin', 'coin', 'heart', 'shield', 'magnet'];
+            let type = types[Math.floor(Math.random() * types.length)];
+            items.push({
+                x: W + 20,
+                y: GROUND_Y - 40 - Math.random() * 60,
+                w: 22, h: 22,
+                type,
+                bobOffset: Math.random() * Math.PI * 2
+            });
+        }
+
+        // ============ 浮動文字 ============
+        function addFloatText(x, y, text, color) {
+            floatTexts.push({ x, y, text, color, life: 40, vy: -2 });
+        }
+
+        // ============ 主更新 ============
+        function update() {
+            if (isGameOver) return;
+            frameCount++;
+            distance += gameSpeed;
+
+            // 速度隨距離增加
+            gameSpeed = 5 + Math.floor(distance / 800) * 0.5;
+            if (gameSpeed > 12) gameSpeed = 12;
+
+            // === 玩家物理 ===
+            player.dy += GRAVITY;
+            player.y += player.dy;
+            player.runFrame += 0.2;
+
+            if (player.y >= GROUND_Y) {
+                player.y = GROUND_Y;
+                player.dy = 0;
+                player.isGrounded = true;
+                player.jumpCount = 0;
+            }
+
+            // 滑行計時
+            if (player.isSliding) {
+                player.slideTimer--;
+                if (player.slideTimer <= 0) player.isSliding = false;
+            }
+
+            // 無敵計時
+            if (player.invincible > 0) player.invincible--;
+            if (player.magnetTimer > 0) player.magnetTimer--;
+            else player.hasMagnet = false;
+
+            // === 生成障礙 ===
+            if (frameCount % Math.max(40, 80 - Math.floor(distance / 300)) === 0) {
+                spawnObstacle();
+            }
+            // === 生成道具 ===
+            if (frameCount % 120 === 0 && Math.random() < 0.5) {
+                spawnItem();
+            }
+
+            // === 更新障礙 ===
+            let playerBox = getPlayerBox();
+            for (let i = obstacles.length - 1; i >= 0; i--) {
+                let o = obstacles[i];
+                o.x -= gameSpeed;
+                if (o.type === 'groundShuriken' || o.type === 'flyingShuriken' || o.type === 'giantShuriken') {
+                    o.angle += 0.15;
+                }
+
+                // 碰撞
+                if (!o.passed && boxCollide(playerBox, o)) {
+                    if (player.invincible > 0) {
+                        // 無敵就破壞
+                        spawnHitParticles(o.x, o.y, '#f1c40f');
+                        addFloatText(o.x, o.y, '💥', '#f1c40f');
+                        obstacles.splice(i, 1);
+                        continue;
+                    } else if (player.hasShield) {
+                        player.hasShield = false;
+                        spawnHitParticles(o.x, o.y, '#3498db');
+                        addFloatText(o.x, o.y, '🛡️破！', '#3498db');
+                        obstacles.splice(i, 1);
+                        continue;
+                    } else {
+                        hitPlayer();
+                        o.passed = true;
+                    }
+                }
+
+                // 成功跳過
+                if (!o.passed && o.x + o.w < player.x) {
+                    o.passed = true;
+                    combo++;
+                    if (combo > maxCombo) maxCombo = combo;
+                    let comboBonus = Math.min(combo, 10);
+                    score += 10 + comboBonus * 2;
+                    addFloatText(player.x, player.y - 20, '+' + (10 + comboBonus * 2), '#f1c40f');
+                    if (combo >= 5 && combo % 5 === 0) {
+                        addFloatText(player.x + 30, player.y - 40, '🔥x' + combo + '連擊！', '#e74c3c');
+                    }
+                }
+
+                if (o.x < -50) obstacles.splice(i, 1);
+            }
+
+            // === 更新道具 ===
+            for (let i = items.length - 1; i >= 0; i--) {
+                let it = items[i];
+                it.x -= gameSpeed;
+                it.bobOffset += 0.08;
+
+                // 磁鐵吸引
+                if (player.hasMagnet) {
+                    let dx = (player.x + player.w / 2) - it.x;
+                    let dy = (player.y + player.h / 2) - it.y;
+                    let dist = Math.sqrt(dx * dx + dy * dy);
+                    if (dist < 150) {
+                        it.x += dx * 0.08;
+                        it.y += dy * 0.08;
+                    }
+                }
+
+                // 碰撞撿取
+                if (boxCollide(playerBox, { x: it.x - 5, y: it.y + Math.sin(it.bobOffset) * 5 - 5, w: it.w + 10, h: it.h + 10 })) {
+                    pickupItem(it);
+                    items.splice(i, 1);
+                    continue;
+                }
+
+                if (it.x < -30) items.splice(i, 1);
+            }
+
+            // === 更新粒子 ===
+            for (let i = particles.length - 1; i >= 0; i--) {
+                let p = particles[i];
+                p.x += p.vx;
+                p.y += p.vy;
+                p.vy += 0.1;
+                p.life--;
+                if (p.life <= 0) particles.splice(i, 1);
+            }
+
+            // === 更新浮動文字 ===
+            for (let i = floatTexts.length - 1; i >= 0; i--) {
+                let f = floatTexts[i];
+                f.y += f.vy;
+                f.life--;
+                if (f.life <= 0) floatTexts.splice(i, 1);
+            }
+
+            // === 跑步粒子 ===
+            if (player.isGrounded && !player.isSliding && frameCount % 4 === 0) {
+                particles.push({
+                    x: player.x, y: player.y + player.h,
+                    vx: -Math.random() * 2, vy: -Math.random(),
+                    life: 15, color: '#8e8e8e', size: Math.random() * 2 + 1
+                });
+            }
+
+            // === 更新背景 ===
+            for (let s of stars) {
+                s.x -= s.speed;
+                if (s.x < 0) { s.x = W; s.y = Math.random() * (GROUND_Y - 20); }
+                s.brightness = 0.5 + Math.sin(frameCount * 0.05 + s.x) * 0.5;
+            }
+            for (let m of mountains) {
+                m.x -= gameSpeed * 0.15;
+                if (m.x + m.w < 0) m.x = W + Math.random() * 100;
+            }
+            for (let b of buildings) {
+                b.x -= gameSpeed * 0.4;
+                if (b.x + b.w < 0) { b.x = W + Math.random() * 50; b.h = 30 + Math.random() * 60; }
+            }
+
+            updateHUD();
+        }
+
+        function getPlayerBox() {
+            if (player.isSliding) {
+                return { x: player.x, y: player.y + player.h - 18, w: player.w + 10, h: 18 };
+            }
+            return { x: player.x + 4, y: player.y, w: player.w - 8, h: player.h };
+        }
+
+        function boxCollide(a, b) {
+            return a.x < b.x + b.w && a.x + a.w > b.x &&
+                a.y < b.y + b.h && a.y + a.h > b.y;
+        }
+
+        function hitPlayer() {
+            if (player.invincible > 0) return;
+            lives--;
+            combo = 0;
+            player.invincible = 90; // 1.5秒無敵
+            spawnHitParticles(player.x + player.w / 2, player.y + player.h / 2, '#e74c3c');
+            addFloatText(player.x, player.y - 10, '💔-1', '#e74c3c');
+            if (lives <= 0) {
+                isGameOver = true;
+            }
+        }
+
+        function spawnHitParticles(x, y, color) {
+            for (let i = 0; i < 15; i++) {
+                particles.push({
+                    x, y,
+                    vx: (Math.random() - 0.5) * 8,
+                    vy: (Math.random() - 0.5) * 8,
+                    life: 25, color,
+                    size: Math.random() * 4 + 2
+                });
+            }
+        }
+
+        function pickupItem(it) {
+            switch (it.type) {
+                case 'coin':
+                    score += 5;
+                    addFloatText(it.x, it.y, '🪙+5', '#f1c40f');
+                    spawnHitParticles(it.x, it.y, '#f1c40f');
+                    break;
+                case 'heart':
+                    if (lives < 3) lives++;
+                    addFloatText(it.x, it.y, '❤️+1', '#e74c3c');
+                    spawnHitParticles(it.x, it.y, '#e74c3c');
+                    break;
+                case 'shield':
+                    player.hasShield = true;
+                    addFloatText(it.x, it.y, '🛡️護盾！', '#3498db');
+                    spawnHitParticles(it.x, it.y, '#3498db');
+                    break;
+                case 'magnet':
+                    player.hasMagnet = true;
+                    player.magnetTimer = 300;
+                    addFloatText(it.x, it.y, '🧲磁鐵！', '#9b59b6');
+                    spawnHitParticles(it.x, it.y, '#9b59b6');
+                    break;
+            }
+        }
+
+        // ============ 像素繪製系統 ============
+        const PX = 4; // 背景像素
+        const SPX = 2; // 精靈像素（更細緻）
+
+        function drawBlock(x, y, w, h, color) {
+            ctx.fillStyle = color;
+            for (let bx = 0; bx < w; bx += PX) {
+                for (let by = 0; by < h; by += PX) {
+                    ctx.fillRect(Math.floor((x + bx) / PX) * PX, Math.floor((y + by) / PX) * PX, PX, PX);
+                }
+            }
+        }
+
+        // 精靈繪製（使用 SPX 細緻像素）
+        function drawSprite(sx, sy, sprite) {
+            for (let row = 0; row < sprite.length; row++) {
+                for (let col = 0; col < sprite[row].length; col++) {
+                    let c = sprite[row][col];
+                    if (c) {
+                        ctx.fillStyle = c;
+                        ctx.fillRect(Math.floor(sx + col * SPX), Math.floor(sy + row * SPX), SPX, SPX);
+                    }
+                }
+            }
+        }
+
+        // ====== 高解析像素精靈圖 (SPX=2) ======
+        const _ = null;
+        const CR = '#e74c3c'; // 紅（頭巾）
+        const C2 = '#c0392b'; // 暗紅
+        const CD = '#2c2c54'; // 深藍（身體）
+        const C3 = '#40407a'; // 中藍（裝甲高光）
+        const CW = '#ecf0f1'; // 白
+        const CK = '#111';    // 黑
+        const CF = '#fad390'; // 膚色
+        const C4 = '#f6b93b'; // 深膚
+        const CS = '#b2bec3'; // 銀
+        const CB = '#dfe6e9'; // 亮銀
+        const CG = '#636e72'; // 灰
+        const C5 = '#2d3436'; // 深灰
+        const CP = '#6c5ce7'; // 紫
+        const CA = '#a29bfe'; // 淺紫
+        const CO = '#e17055'; // 橘
+        const CY = '#f1c40f'; // 金
+        const CRD = '#d63031'; // 暗紅
+        const CL = '#0984e3'; // 藍
+        const CT = '#c0392b'; // R2
+
+        // ===== 忍者跑步幀1 (16x20) =====
+        const ninjaRun1 = [
+            [_, _, _, _, _, CD, CD, CD, CD, CD, _, _, _, _, _, _],
+            [_, _, _, _, CD, CD, CD, CD, CD, CD, _, _, _, _, _, _],
+            [_, _, _, CD, CD, CD, CD, CD, CD, CD, CD, _, _, _, _, _],
+            [_, _, CR, CR, CR, CR, CR, CR, CR, CR, CR, CR, _, _, _, _],
+            [_, CR, CR, CR, CR, CR, CR, CR, CR, CR, CR, CR, CR, _, _, _],
+            [_, CR, CR, CR, CR, CR, CR, CR, CR, CR, CR, CR, CR, CR, _, _],
+            [_, _, _, CF, CF, CW, CW, CW, CW, CK, CK, _, _, _, _, _],
+            [_, _, _, CF, CF, CW, CW, CW, CW, CK, CK, _, _, _, _, _],
+            [_, _, _, _, CD, CD, CD, CD, CD, CD, _, _, _, _, _, _],
+            [_, _, _, CD, CD, CD, CD, CD, CD, CD, CD, _, _, _, _, _],
+            [_, _, CD, CD, C3, CD, CD, CD, C3, CD, CD, CD, _, _, _, _],
+            [_, _, CD, CD, CD, CD, CD, CD, CD, CD, CD, _, _, _, _, _],
+            [_, _, _, CD, CD, CY, CY, CY, CD, CD, _, _, _, _, _, _],
+            [_, _, _, CD, CD, CD, CD, CD, CD, CD, _, _, _, _, _, _],
+            [_, _, _, CD, CD, CD, _, _, CD, CD, _, _, _, _, _, _],
+            [_, _, _, CD, CD, CD, _, _, CD, CD, _, _, _, _, _, _],
+            [_, _, CD, CD, CD, _, _, _, _, CD, CD, _, _, _, _, _],
+            [_, CD, CD, CD, _, _, _, _, _, _, CD, CD, _, _, _, _],
+            [_, CD, CD, _, _, _, _, _, _, _, CD, CD, _, _, _, _],
+            [_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _],
+        ];
+        // ===== 忍者跑步幀2 =====
+        const ninjaRun2 = [
+            [_, _, _, _, _, CD, CD, CD, CD, CD, _, _, _, _, _, _],
+            [_, _, _, _, CD, CD, CD, CD, CD, CD, _, _, _, _, _, _],
+            [_, _, _, CD, CD, CD, CD, CD, CD, CD, CD, _, _, _, _, _],
+            [_, _, CR, CR, CR, CR, CR, CR, CR, CR, CR, CR, _, _, _, _],
+            [_, CR, CR, CR, CR, CR, CR, CR, CR, CR, CR, CR, CR, _, _, _],
+            [_, CR, CR, CR, CR, CR, CR, CR, CR, CR, CR, CR, CR, CR, _, _],
+            [_, _, _, CF, CF, CW, CW, CW, CW, CK, CK, _, _, _, _, _],
+            [_, _, _, CF, CF, CW, CW, CW, CW, CK, CK, _, _, _, _, _],
+            [_, _, _, _, CD, CD, CD, CD, CD, CD, _, _, _, _, _, _],
+            [_, _, _, CD, CD, CD, CD, CD, CD, CD, CD, _, _, _, _, _],
+            [_, _, CD, CD, C3, CD, CD, CD, C3, CD, CD, CD, _, _, _, _],
+            [_, _, CD, CD, CD, CD, CD, CD, CD, CD, CD, _, _, _, _, _],
+            [_, _, _, CD, CD, CY, CY, CY, CD, CD, _, _, _, _, _, _],
+            [_, _, _, CD, CD, CD, CD, CD, CD, CD, _, _, _, _, _, _],
+            [_, _, _, _, CD, CD, CD, CD, CD, _, _, _, _, _, _, _],
+            [_, _, _, _, _, CD, CD, CD, _, _, _, _, _, _, _, _],
+            [_, _, _, _, CD, CD, _, CD, CD, _, _, _, _, _, _, _],
+            [_, _, _, _, CD, CD, _, CD, CD, _, _, _, _, _, _, _],
+            [_, _, _, CD, CD, _, _, _, CD, CD, _, _, _, _, _, _],
+            [_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _],
+        ];
+        // ===== 忍者跳躍 =====
+        const ninjaJump = [
+            [_, _, _, _, _, CD, CD, CD, CD, CD, _, _, _, _, _, _],
+            [_, _, _, _, CD, CD, CD, CD, CD, CD, _, _, _, _, _, _],
+            [_, _, _, CD, CD, CD, CD, CD, CD, CD, CD, _, _, _, _, _],
+            [_, _, CR, CR, CR, CR, CR, CR, CR, CR, CR, CR, _, _, _, _],
+            [_, CR, CR, CR, CR, CR, CR, CR, CR, CR, CR, CR, CR, _, _, _],
+            [_, CR, CR, CR, CR, CR, CR, CR, CR, CR, CR, CR, CR, CR, _, _],
+            [_, _, _, CF, CF, CW, CW, CW, CW, CK, CK, _, _, _, _, _],
+            [_, _, _, CF, CF, CW, CW, CW, CW, CK, CK, _, _, _, _, _],
+            [_, _, CD, CD, CD, CD, CD, CD, CD, CD, CD, CD, _, _, _, _],
+            [_, _, _, CD, CD, CD, CD, CD, CD, CD, CD, _, _, _, _, _],
+            [_, _, CD, CD, C3, CD, CD, CD, C3, CD, CD, CD, _, _, _, _],
+            [_, _, _, CD, CD, CD, CD, CD, CD, CD, _, _, _, _, _, _],
+            [_, _, _, CD, CD, CY, CY, CY, CD, CD, _, _, _, _, _, _],
+            [_, _, _, CD, CD, CD, CD, CD, CD, CD, _, _, _, _, _, _],
+            [_, _, CD, CD, CD, _, _, _, CD, CD, CD, _, _, _, _, _],
+            [_, CD, CD, CD, _, _, _, _, _, CD, CD, CD, _, _, _, _],
+            [CD, CD, CD, _, _, _, _, _, _, _, CD, CD, CD, _, _, _],
+            [CD, CD, _, _, _, _, _, _, _, _, _, CD, CD, _, _, _],
+            [_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _],
+            [_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _],
+        ];
+        // ===== 忍者滑行 =====
+        const ninjaSlide = [
+            [_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _],
+            [_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _],
+            [_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _],
+            [_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _],
+            [_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _],
+            [_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _],
+            [_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _],
+            [_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _],
+            [_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _],
+            [_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _],
+            [_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _],
+            [_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _],
+            [_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _],
+            [_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _],
+            [CR, CR, CR, CR, CR, CR, CR, _, _, _, _, _, _, _, _, _],
+            [CR, CR, CR, CR, CR, CR, _, _, _, _, _, _, _, _, _, _],
+            [CR, CR, CR, CR, CR, _, _, _, _, _, _, _, _, _, _, _],
+            [CF, CF, CW, CW, CW, CK, CK, CD, CD, CD, CD, CD, CD, CD, CD, CD],
+            [CD, CD, CD, CD, CD, CD, CD, CD, CD, CD, CD, CD, CD, CD, CD, CD],
+            [CD, CD, CD, CD, CD, CD, CD, CD, CD, CD, CD, CD, CD, CD, CD, CD],
+        ];
+
+        // ===== 手裡劍 4幀旋轉 (13x13) =====
+        const shurikenFrames = [
+            [ // 幀0：十字
+                [_, _, _, _, _, _, CB, _, _, _, _, _, _],
+                [_, _, _, _, _, CB, CS, CB, _, _, _, _, _],
+                [_, _, _, _, CB, CS, CG, CS, CB, _, _, _, _],
+                [_, _, _, _, CB, CS, CG, CS, CB, _, _, _, _],
+                [_, _, _, _, _, CS, CG, CS, _, _, _, _, _],
+                [_, CB, CB, CB, CS, CG, C5, CG, CS, CB, CB, CB, _],
+                [CB, CS, CG, CG, CG, C5, CK, C5, CG, CG, CG, CS, CB],
+                [_, CB, CB, CB, CS, CG, C5, CG, CS, CB, CB, CB, _],
+                [_, _, _, _, _, CS, CG, CS, _, _, _, _, _],
+                [_, _, _, _, CB, CS, CG, CS, CB, _, _, _, _],
+                [_, _, _, _, CB, CS, CG, CS, CB, _, _, _, _],
+                [_, _, _, _, _, CB, CS, CB, _, _, _, _, _],
+                [_, _, _, _, _, _, CB, _, _, _, _, _, _],
+            ],
+            [ // 幀1：X形
+                [CB, _, _, _, _, _, _, _, _, _, _, _, CB],
+                [_, CS, _, _, _, _, _, _, _, _, _, CS, _],
+                [_, _, CS, CB, _, _, _, _, _, CB, CS, _, _],
+                [_, _, CB, CG, _, _, _, _, _, CG, CB, _, _],
+                [_, _, _, _, CG, _, _, _, CG, _, _, _, _],
+                [_, _, _, _, _, CG, C5, CG, _, _, _, _, _],
+                [_, _, _, _, _, C5, CK, C5, _, _, _, _, _],
+                [_, _, _, _, _, CG, C5, CG, _, _, _, _, _],
+                [_, _, _, _, CG, _, _, _, CG, _, _, _, _],
+                [_, _, CB, CG, _, _, _, _, _, CG, CB, _, _],
+                [_, _, CS, CB, _, _, _, _, _, CB, CS, _, _],
+                [_, CS, _, _, _, _, _, _, _, _, _, CS, _],
+                [CB, _, _, _, _, _, _, _, _, _, _, _, CB],
+            ],
+            [ // 幀2：十字（微偏色）
+                [_, _, _, _, _, _, CS, _, _, _, _, _, _],
+                [_, _, _, _, _, CS, CB, CS, _, _, _, _, _],
+                [_, _, _, _, CS, CB, CG, CB, CS, _, _, _, _],
+                [_, _, _, _, CS, CB, CG, CB, CS, _, _, _, _],
+                [_, _, _, _, _, CB, CG, CB, _, _, _, _, _],
+                [_, CS, CS, CS, CB, CG, C5, CG, CB, CS, CS, CS, _],
+                [CS, CB, CG, CG, CG, C5, CK, C5, CG, CG, CG, CB, CS],
+                [_, CS, CS, CS, CB, CG, C5, CG, CB, CS, CS, CS, _],
+                [_, _, _, _, _, CB, CG, CB, _, _, _, _, _],
+                [_, _, _, _, CS, CB, CG, CB, CS, _, _, _, _],
+                [_, _, _, _, CS, CB, CG, CB, CS, _, _, _, _],
+                [_, _, _, _, _, CS, CB, CS, _, _, _, _, _],
+                [_, _, _, _, _, _, CS, _, _, _, _, _, _],
+            ],
+            [ // 幀3：X形（微偏色）
+                [CS, _, _, _, _, _, _, _, _, _, _, _, CS],
+                [_, CB, _, _, _, _, _, _, _, _, _, CB, _],
+                [_, _, CB, CS, _, _, _, _, _, CS, CB, _, _],
+                [_, _, CS, CG, _, _, _, _, _, CG, CS, _, _],
+                [_, _, _, _, CG, _, _, _, CG, _, _, _, _],
+                [_, _, _, _, _, CG, C5, CG, _, _, _, _, _],
+                [_, _, _, _, _, C5, CK, C5, _, _, _, _, _],
+                [_, _, _, _, _, CG, C5, CG, _, _, _, _, _],
+                [_, _, _, _, CG, _, _, _, CG, _, _, _, _],
+                [_, _, CS, CG, _, _, _, _, _, CG, CS, _, _],
+                [_, _, CB, CS, _, _, _, _, _, CS, CB, _, _],
+                [_, CB, _, _, _, _, _, _, _, _, _, CB, _],
+                [CS, _, _, _, _, _, _, _, _, _, _, _, CS],
+            ],
+        ];
+
+        // ===== 巨大手裡劍 4幀 (17x17) =====
+        const giantShurikenFrames = [
+            [ // 幀0：十字
+                [_, _, _, _, _, _, _, _, CO, _, _, _, _, _, _, _, _],
+                [_, _, _, _, _, _, _, CO, CRD, CO, _, _, _, _, _, _, _],
+                [_, _, _, _, _, _, CO, CRD, CRD, CRD, CO, _, _, _, _, _, _],
+                [_, _, _, _, _, _, CO, CRD, CRD, CRD, CO, _, _, _, _, _, _],
+                [_, _, _, _, _, _, _, CRD, CRD, CRD, _, _, _, _, _, _, _],
+                [_, _, _, _, _, _, _, CRD, CT, CRD, _, _, _, _, _, _, _],
+                [_, _, CO, CO, _, _, CRD, CT, CT, CT, CRD, _, _, CO, CO, _, _],
+                [_, CO, CRD, CRD, CRD, CRD, CT, CT, CT, CT, CRD, CRD, CRD, CRD, CO, _, _],
+                [CO, CRD, CRD, CRD, CRD, CT, CT, CT, CK, CT, CT, CRD, CRD, CRD, CRD, CO, _],
+                [_, CO, CRD, CRD, CRD, CRD, CT, CT, CT, CT, CRD, CRD, CRD, CRD, CO, _, _],
+                [_, _, CO, CO, _, _, CRD, CT, CT, CT, CRD, _, _, CO, CO, _, _],
+                [_, _, _, _, _, _, _, CRD, CT, CRD, _, _, _, _, _, _, _],
+                [_, _, _, _, _, _, _, CRD, CRD, CRD, _, _, _, _, _, _, _],
+                [_, _, _, _, _, _, CO, CRD, CRD, CRD, CO, _, _, _, _, _, _],
+                [_, _, _, _, _, _, CO, CRD, CRD, CRD, CO, _, _, _, _, _, _],
+                [_, _, _, _, _, _, _, CO, CRD, CO, _, _, _, _, _, _, _],
+                [_, _, _, _, _, _, _, _, CO, _, _, _, _, _, _, _, _],
+            ],
+            [ // 幀1：X形
+                [CO, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, CO],
+                [_, CO, _, _, _, _, _, _, _, _, _, _, _, _, _, CO, _],
+                [_, _, CRD, CO, _, _, _, _, _, _, _, _, _, CO, CRD, _, _],
+                [_, _, CO, CRD, _, _, _, _, _, _, _, _, _, CRD, CO, _, _],
+                [_, _, _, _, CRD, _, _, _, _, _, _, _, CRD, _, _, _, _],
+                [_, _, _, _, _, CRD, _, _, _, _, _, CRD, _, _, _, _, _],
+                [_, _, _, _, _, _, CT, _, _, _, CT, _, _, _, _, _, _],
+                [_, _, _, _, _, _, _, CT, _, CT, _, _, _, _, _, _, _],
+                [_, _, _, _, _, _, _, _, CK, _, _, _, _, _, _, _, _],
+                [_, _, _, _, _, _, _, CT, _, CT, _, _, _, _, _, _, _],
+                [_, _, _, _, _, _, CT, _, _, _, CT, _, _, _, _, _, _],
+                [_, _, _, _, _, CRD, _, _, _, _, _, CRD, _, _, _, _, _],
+                [_, _, _, _, CRD, _, _, _, _, _, _, _, CRD, _, _, _, _],
+                [_, _, CO, CRD, _, _, _, _, _, _, _, _, _, CRD, CO, _, _],
+                [_, _, CRD, CO, _, _, _, _, _, _, _, _, _, CO, CRD, _, _],
+                [_, CO, _, _, _, _, _, _, _, _, _, _, _, _, _, CO, _],
+                [CO, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, CO],
+            ],
+            [ // 幀2
+                [_, _, _, _, _, _, _, _, CT, _, _, _, _, _, _, _, _],
+                [_, _, _, _, _, _, _, CT, CRD, CT, _, _, _, _, _, _, _],
+                [_, _, _, _, _, _, CT, CRD, CRD, CRD, CT, _, _, _, _, _, _],
+                [_, _, _, _, _, _, CT, CRD, CRD, CRD, CT, _, _, _, _, _, _],
+                [_, _, _, _, _, _, _, CRD, CRD, CRD, _, _, _, _, _, _, _],
+                [_, _, _, _, _, _, _, CRD, CO, CRD, _, _, _, _, _, _, _],
+                [_, _, CT, CT, _, _, CRD, CO, CO, CO, CRD, _, _, CT, CT, _, _],
+                [_, CT, CRD, CRD, CRD, CRD, CO, CO, CO, CO, CRD, CRD, CRD, CRD, CT, _, _],
+                [CT, CRD, CRD, CRD, CRD, CO, CO, CO, CK, CO, CO, CRD, CRD, CRD, CRD, CT, _],
+                [_, CT, CRD, CRD, CRD, CRD, CO, CO, CO, CO, CRD, CRD, CRD, CRD, CT, _, _],
+                [_, _, CT, CT, _, _, CRD, CO, CO, CO, CRD, _, _, CT, CT, _, _],
+                [_, _, _, _, _, _, _, CRD, CO, CRD, _, _, _, _, _, _, _],
+                [_, _, _, _, _, _, _, CRD, CRD, CRD, _, _, _, _, _, _, _],
+                [_, _, _, _, _, _, CT, CRD, CRD, CRD, CT, _, _, _, _, _, _],
+                [_, _, _, _, _, _, CT, CRD, CRD, CRD, CT, _, _, _, _, _, _],
+                [_, _, _, _, _, _, _, CT, CRD, CT, _, _, _, _, _, _, _],
+                [_, _, _, _, _, _, _, _, CT, _, _, _, _, _, _, _, _],
+            ],
+            [ // 幀3
+                [CT, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, CT],
+                [_, CT, _, _, _, _, _, _, _, _, _, _, _, _, _, CT, _],
+                [_, _, CRD, CT, _, _, _, _, _, _, _, _, _, CT, CRD, _, _],
+                [_, _, CT, CRD, _, _, _, _, _, _, _, _, _, CRD, CT, _, _],
+                [_, _, _, _, CRD, _, _, _, _, _, _, _, CRD, _, _, _, _],
+                [_, _, _, _, _, CRD, _, _, _, _, _, CRD, _, _, _, _, _],
+                [_, _, _, _, _, _, CO, _, _, _, CO, _, _, _, _, _, _],
+                [_, _, _, _, _, _, _, CO, _, CO, _, _, _, _, _, _, _],
+                [_, _, _, _, _, _, _, _, CK, _, _, _, _, _, _, _, _],
+                [_, _, _, _, _, _, _, CO, _, CO, _, _, _, _, _, _, _],
+                [_, _, _, _, _, _, CO, _, _, _, CO, _, _, _, _, _, _],
+                [_, _, _, _, _, CRD, _, _, _, _, _, CRD, _, _, _, _, _],
+                [_, _, _, _, CRD, _, _, _, _, _, _, _, CRD, _, _, _, _],
+                [_, _, CT, CRD, _, _, _, _, _, _, _, _, _, CRD, CT, _, _],
+                [_, _, CRD, CT, _, _, _, _, _, _, _, _, _, CT, CRD, _, _],
+                [_, CT, _, _, _, _, _, _, _, _, _, _, _, _, _, CT, _],
+                [CT, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, CT],
+            ],
+        ];
+
+        // ===== 苦無朝左 (18x9) =====
+        const kunaiLeftSprite = [
+            [_, _, _, _, _, _, _, _, _, _, _, _, _, _, CA, CA, CA, _],
+            [_, _, _, _, _, _, _, _, _, _, _, _, _, CP, CP, CA, CA, _],
+            [_, _, _, _, _, _, _, _, _, _, _, CG, CG, CG, CP, CP, CA, _],
+            [_, _, _, _, _, _, _, _, _, _, CG, C5, CG, CG, CP, CP, _, _],
+            [CB, CB, CB, CS, CS, CS, CG, CG, CG, C5, C5, CG, CG, CG, CP, CP, CA, CA],
+            [_, _, _, _, _, _, _, _, _, _, CG, C5, CG, CG, CP, CP, _, _],
+            [_, _, _, _, _, _, _, _, _, _, _, CG, CG, CG, CP, CP, CA, _],
+            [_, _, _, _, _, _, _, _, _, _, _, _, _, CP, CP, CA, CA, _],
+            [_, _, _, _, _, _, _, _, _, _, _, _, _, _, CA, CA, CA, _],
+        ];
+
+        // ===== 道具精靈 =====
+        const coinSprite = [
+            [_, _, CY, CY, CY, _, _],
+            [_, CY, '#f9ca24', CY, CY, CY, _],
+            [CY, '#f9ca24', CY, CY, '#f9ca24', CY, CY],
+            [CY, CY, CY, CY, CY, CY, CY],
+            [CY, CY, '#f9ca24', CY, CY, '#f9ca24', CY],
+            [_, CY, CY, CY, '#f9ca24', CY, _],
+            [_, _, CY, CY, CY, _, _],
+        ];
+        const heartSprite = [
+            [_, _, CR, CR, _, _, CR, CR, _, _],
+            [_, CR, '#ff6b6b', CR, CR, CR, '#ff6b6b', CR, CR, _],
+            [CR, '#ff6b6b', CR, CR, CR, CR, CR, CR, CR, CR],
+            [CR, CR, CR, CR, CR, CR, CR, CR, CR, CR],
+            [CR, CR, CR, CR, CR, CR, CR, CR, CR, CR],
+            [_, CR, CR, CR, CR, CR, CR, CR, CR, _],
+            [_, _, CR, CR, CR, CR, CR, CR, _, _],
+            [_, _, _, CR, CR, CR, CR, _, _, _],
+            [_, _, _, _, CR, CR, _, _, _, _],
+        ];
+        const shieldSprite = [
+            [_, _, CL, CL, CL, CL, CL, _, _],
+            [_, CL, '#74b9ff', CL, CL, CL, '#74b9ff', CL, _],
+            [CL, '#74b9ff', CL, CL, CL, CL, CL, '#74b9ff', CL],
+            [CL, CL, CL, CL, CL, CL, CL, CL, CL],
+            [CL, CL, CL, CL, CL, CL, CL, CL, CL],
+            [_, CL, CL, CL, CL, CL, CL, CL, _],
+            [_, _, CL, CL, CL, CL, CL, _, _],
+            [_, _, _, CL, CL, CL, _, _, _],
+            [_, _, _, _, CL, _, _, _, _],
+        ];
+        const magnetSprite = [
+            [CR, CR, CR, _, _, _, CL, CL, CL],
+            [CR, CR, CR, _, _, _, CL, CL, CL],
+            [CR, CK, CR, _, _, _, CL, CK, CL],
+            [CR, CK, _, _, _, _, _, CK, CL],
+            [CR, CK, _, _, _, _, _, CK, CL],
+            [CR, CR, CG, CG, CG, CG, CG, CL, CL],
+        ];
+
+        // ============ 畫面繪製 ============
+        function draw() {
+            ctx.imageSmoothingEnabled = false;
+
+            // 背景（純色夜空）
+            ctx.fillStyle = '#0a0a2a';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // 星星（像素點）
+            for (let s of stars) {
+                if (s.brightness > 0.3) {
+                    ctx.fillStyle = `rgba(255,255,255,${(s.brightness * 0.8).toFixed(2)})`;
+                    ctx.fillRect(Math.floor(s.x / PX) * PX, Math.floor(s.y / PX) * PX, PX, PX);
+                }
+            }
+
+            // 月亮（像素圓）
+            for (let my = -6; my <= 6; my++) {
+                for (let mx = -6; mx <= 6; mx++) {
+                    if (mx * mx + my * my <= 36 && !((mx - 2.5) * (mx - 2.5) + (my + 1) * (my + 1) <= 20)) {
+                        ctx.fillStyle = (mx + my) % 2 === 0 ? '#f5e6ca' : '#e8d5b7';
+                        ctx.fillRect(580 + mx * PX, 45 + my * PX, PX, PX);
+                    }
+                }
+            }
+
+            // 遠景山脈（像素三角）
+            for (let m of mountains) {
+                let peak = m.x + m.w / 2;
+                ctx.fillStyle = '#1a1040';
+                for (let my = 0; my < m.h; my += PX) {
+                    let half = (my / m.h) * m.w / 2;
+                    for (let mx = peak - half; mx < peak + half; mx += PX) {
+                        ctx.fillRect(Math.floor(mx / PX) * PX, Math.floor((GROUND_Y - m.h + my) / PX) * PX, PX, PX);
+                    }
+                }
+            }
+
+            // 建築物（像素方塊）
+            for (let b of buildings) {
+                drawBlock(b.x, GROUND_Y - b.h, b.w, b.h, '#15103a');
+                let wc = (frameCount + b.x) % 200 < 100 ? '#f1c40f88' : '#f1c40f33';
+                ctx.fillStyle = wc;
+                for (let wy = GROUND_Y - b.h + PX * 2; wy < GROUND_Y - PX * 2; wy += PX * 3) {
+                    for (let wx = b.x + PX; wx < b.x + b.w - PX * 2; wx += PX * 3) {
+                        ctx.fillRect(Math.floor(wx / PX) * PX, Math.floor(wy / PX) * PX, PX, PX);
+                    }
+                }
+            }
+
+            // 地面
+            drawBlock(0, GROUND_Y + 40, canvas.width, canvas.height - GROUND_Y - 40, '#2c2c54');
+            ctx.fillStyle = '#6c5ce7';
+            for (let gx = 0; gx < canvas.width; gx += PX) {
+                ctx.fillRect(gx, GROUND_Y + 40, PX, PX);
+            }
+            // 格線
+            let go = Math.floor((frameCount * gameSpeed) % (PX * 8));
+            ctx.fillStyle = 'rgba(108,92,231,0.2)';
+            for (let gx = -go; gx < canvas.width; gx += PX * 8) {
+                for (let gy = GROUND_Y + 44; gy < canvas.height; gy += PX) {
+                    ctx.fillRect(Math.floor(gx / PX) * PX, gy, PX, PX);
+                }
+            }
+
+            // ====== 畫道具 ======
+            for (let it of items) {
+                let bobY = it.y + Math.sin(it.bobOffset) * 4;
+                // 光暈十字
+                ctx.globalAlpha = 0.2 + Math.sin(it.bobOffset) * 0.15;
+                ctx.fillStyle = '#f1c40f';
+                for (let i = -2; i <= 2; i++) {
+                    ctx.fillRect(it.x + 6 + i * PX, Math.floor(bobY / PX) * PX + 6, PX, PX);
+                    ctx.fillRect(it.x + 6, Math.floor(bobY / PX) * PX + 6 + i * PX, PX, PX);
+                }
+                ctx.globalAlpha = 1;
+                let sp;
+                switch (it.type) {
+                    case 'coin': sp = coinSprite; break;
+                    case 'heart': sp = heartSprite; break;
+                    case 'shield': sp = shieldSprite; break;
+                    case 'magnet': sp = magnetSprite; break;
+                }
+                if (sp) drawSprite(it.x, bobY, sp);
+            }
+
+            // ====== 畫障礙物（手裡劍會轉！）======
+            for (let o of obstacles) {
+                switch (o.type) {
+                    case 'groundShuriken':
+                    case 'flyingShuriken': {
+                        let fi = Math.floor(o.angle / 0.6) % 4;
+                        drawSprite(o.x, o.y, shurikenFrames[fi]);
+                        if (o.type === 'flyingShuriken') {
+                            ctx.globalAlpha = 0.3;
+                            for (let t = 1; t <= 3; t++) {
+                                ctx.fillStyle = t === 1 ? CS : CG;
+                                ctx.fillRect(o.x + 28 + t * PX * 2, o.y + 12, PX, PX);
+                                ctx.fillRect(o.x + 28 + t * PX * 2, o.y + 14, PX, PX);
+                            }
+                            ctx.globalAlpha = 1;
+                        }
+                        break;
+                    }
+                    case 'giantShuriken': {
+                        let gfi = Math.floor(o.angle / 0.6) % 4;
+                        drawSprite(o.x, o.y, giantShurikenFrames[gfi]);
+                        // 危險脈衝光暈
+                        ctx.globalAlpha = 0.1 + Math.sin(frameCount * 0.12) * 0.08;
+                        ctx.fillStyle = '#e74c3c';
+                        let cx2 = o.x + 18, cy2 = o.y + 18;
+                        for (let a = 0; a < Math.PI * 2; a += 0.25) {
+                            let r = 24 + Math.sin(frameCount * 0.08 + a) * 4;
+                            ctx.fillRect(Math.floor((cx2 + Math.cos(a + frameCount * 0.04) * r) / PX) * PX,
+                                Math.floor((cy2 + Math.sin(a + frameCount * 0.04) * r) / PX) * PX, PX, PX);
+                        }
+                        ctx.globalAlpha = 1;
+                        break;
+                    }
+                    case 'groundKunai':
+                    case 'flyingKunai':
+                        drawSprite(o.x, o.y, kunaiLeftSprite);
+                        // 飛行苦無拖尾（漸淡三角）
+                        if (o.type === 'flyingKunai') {
+                            for (let t = 1; t <= 5; t++) {
+                                ctx.globalAlpha = 0.35 - t * 0.06;
+                                ctx.fillStyle = t <= 2 ? CB : CS;
+                                ctx.fillRect(o.x + 40 + t * PX * 2, o.y + 10, PX, PX);
+                                ctx.fillRect(o.x + 40 + t * PX * 2, o.y + 14, PX, PX);
+                            }
+                            ctx.globalAlpha = 1;
+                        }
+                        break;
+                }
+            }
+
+            // ====== 畫忍者 ======
+            let px = player.x, py = player.y;
+            if (player.invincible > 0 && Math.floor(frameCount / 4) % 2 === 0) {
+                ctx.globalAlpha = 0.4;
+            }
+            let ns;
+            if (player.isSliding) ns = ninjaSlide;
+            else if (!player.isGrounded) ns = ninjaJump;
+            else ns = Math.floor(player.runFrame * 3) % 2 === 0 ? ninjaRun1 : ninjaRun2;
+            drawSprite(px, py, ns);
+
+            // 頭巾飄帶（像素版）
+            if (!player.isSliding) {
+                let bandY = Math.sin(player.runFrame * 2.5) * 2;
+                ctx.fillStyle = CR;
+                ctx.fillRect(px + 9 * PX, py + 2 * PX, PX, PX);
+                ctx.fillRect(px + 10 * PX, py + 2 * PX + bandY, PX, PX);
+                ctx.fillRect(px + 11 * PX, py + 3 * PX + bandY, PX, PX);
+            }
+
+            // 護盾（像素方框）
+            if (player.hasShield) {
+                ctx.fillStyle = 'rgba(52,152,219,0.15)';
+                ctx.fillRect(px - 6, py - 4, 44, 44);
+                ctx.fillStyle = 'rgba(52,152,219,0.5)';
+                for (let e = 0; e < 44; e += PX) {
+                    ctx.fillRect(px - 6 + e, py - 4, PX, PX);
+                    ctx.fillRect(px - 6 + e, py + 36, PX, PX);
+                }
+                for (let e = 0; e < 44; e += PX) {
+                    ctx.fillRect(px - 6, py - 4 + e, PX, PX);
+                    ctx.fillRect(px + 34, py - 4 + e, PX, PX);
+                }
+            }
+            // 磁鐵圈
+            if (player.hasMagnet) {
+                ctx.fillStyle = 'rgba(155,89,182,0.3)';
+                let mR = 50 + Math.sin(frameCount * 0.05) * 8;
+                for (let a = 0; a < Math.PI * 2; a += 0.35) {
+                    ctx.fillRect(
+                        Math.floor((px + 16 + Math.cos(a + frameCount * 0.02) * mR) / PX) * PX,
+                        Math.floor((py + 18 + Math.sin(a + frameCount * 0.02) * mR) / PX) * PX, PX, PX);
+                }
+            }
+            ctx.globalAlpha = 1;
+
+            // ====== 粒子（像素方塊）======
+            for (let p of particles) {
+                ctx.globalAlpha = p.life / 25;
+                ctx.fillStyle = p.color;
+                ctx.fillRect(Math.floor(p.x / PX) * PX, Math.floor(p.y / PX) * PX, PX, PX);
+            }
+            ctx.globalAlpha = 1;
+
+            // ====== 浮動文字 ======
+            for (let f of floatTexts) {
+                ctx.globalAlpha = f.life / 40;
+                ctx.fillStyle = f.color;
+                ctx.font = 'bold 14px monospace';
+                ctx.fillText(f.text, Math.floor(f.x / PX) * PX, Math.floor(f.y / PX) * PX);
+            }
+            ctx.globalAlpha = 1;
+
+            // ====== 距離 ======
+            ctx.fillStyle = 'rgba(255,255,255,0.3)';
+            ctx.font = '12px monospace';
+            ctx.fillText(Math.floor(distance) + 'm', canvas.width - 60, 20);
+            ctx.fillText('SPD:' + gameSpeed.toFixed(1), canvas.width - 80, 35);
+
+            // ====== Game Over ======
+            if (isGameOver) {
+                ctx.fillStyle = 'rgba(0,0,0,0.75)';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                ctx.textAlign = 'center';
+                ctx.font = 'bold 32px monospace';
+                ctx.fillStyle = '#e74c3c';
+                ctx.fillText('GAME OVER', canvas.width / 2, 80);
+                ctx.font = 'bold 20px monospace';
+                ctx.fillStyle = '#f1c40f';
+                ctx.fillText('SCORE: ' + score, canvas.width / 2, 120);
+                ctx.font = '16px monospace';
+                ctx.fillStyle = '#ecf0f1';
+                ctx.fillText('DIST: ' + Math.floor(distance) + 'm', canvas.width / 2, 155);
+                ctx.fillText('MAX COMBO: x' + maxCombo, canvas.width / 2, 180);
+                ctx.font = '14px monospace';
+                ctx.fillStyle = 'rgba(255,255,255,0.5)';
+                ctx.fillText('PRESS SPACE TO RESTART', canvas.width / 2, 230);
+                ctx.textAlign = 'start';
+            }
+        }
+
+
+
+        // ============ 遊戲迴圈 ============
+        function gameLoop() {
+            update();
+            draw();
+            if (!isGameOver) requestAnimationFrame(gameLoop);
+            else draw(); // 畫最後一幀
+        }
+
+        initGame();
+        gameLoop();
+    </script>
+</body>
+
+</html>
